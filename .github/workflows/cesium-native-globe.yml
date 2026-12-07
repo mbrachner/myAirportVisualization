@@ -41,6 +41,20 @@ jobs:
       - name: Build
         run: ./build.sh
 
+      - name: Smoke test in headless Chrome
+        continue-on-error: true
+        run: |
+          npm install --no-save --no-package-lock playwright-core@1.49.1
+          python3 -m http.server -d dist 8080 &
+          sleep 1
+          node scripts/smoke-test.mjs http://localhost:8080/ "$RUNNER_TEMP/globe.png"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cesium-native-globe-screenshots
+          path: ${{ runner.temp }}/globe-*.png
+          if-no-files-found: ignore
+
       - uses: actions/upload-artifact@v4
         with:
           name: cesium-native-globe
