@@ -46,10 +46,16 @@ and builds this app as a subdirectory of that project, so it shares Cesium Nativ
 dependencies and compiler flags. The first build compiles all dependencies for wasm32 and can take
 an hour. The output is `dist/index.html`, `index.js` and `index.wasm`.
 
-The workflow `.github/workflows/cesium-native-globe.yml` runs the same build on GitHub Actions and
-uploads `dist` as a build artifact.
+## Publishing
+
+`.github/workflows/cesium-native-globe.yml` runs the same build on GitHub Actions. The Pages
+workflow (`pages.yml`) calls it and publishes the result at `/globe/` next to the Oslo Airport app.
 
 ## Imagery
 
-Esri World Imagery and World Street Map tiles (`server.arcgisonline.com`), with the credits shown at
-the bottom of the page.
+- Satellite (default) and Streets: Esri World Imagery and World Street Map tiles from
+  `server.arcgisonline.com`, with the credits shown at the bottom of the page
+- Natural Earth: the low-resolution Natural Earth II tiles (public domain) that ship with CesiumJS,
+  served from the page's own `NaturalEarthII/` folder, so they work without access to other hosts.
+  The Pages workflow copies them in; for a local build copy
+  `node_modules/cesium/Build/Cesium/Assets/Textures/NaturalEarthII` into `dist/`

@@ -1,12 +1,10 @@
 name: Build Cesium Native globe (WebAssembly)
 
+# Called by pages.yml, which publishes the result under /globe/. Can also be
+# run on its own from the Actions tab.
 on:
+  workflow_call:
   workflow_dispatch:
-  push:
-    branches: [claude/focused-davinci-54ndrh]
-    paths:
-      - cesium-native-globe/**
-      - .github/workflows/cesium-native-globe.yml
 
 permissions:
   contents: read

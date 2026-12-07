@@ -29,6 +29,7 @@
 #include <CesiumGltfContent/GltfUtilities.h>
 #include <CesiumImage/ImageAsset.h>
 #include <CesiumRasterOverlays/RasterOverlayTile.h>
+#include <CesiumRasterOverlays/TileMapServiceRasterOverlay.h>
 #include <CesiumRasterOverlays/UrlTemplateRasterOverlay.h>
 #include <CesiumUtility/CreditSystem.h>
 #include <CesiumUtility/IntrusivePointer.h>
@@ -47,6 +48,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <deque>
 #include <functional>
 #include <memory>
@@ -587,27 +589,48 @@ void rotate(App& app, double dxCss, double dyCss) {
       std::clamp(app.camera.tilt + dyCss * 0.005, 0.0, glm::radians(80.0));
 }
 
+// Imagery layers:
+//   0  Natural Earth II, bundled with the page (public domain, levels 0-2).
+//      Works where the page may not fetch from other hosts.
+//   1  Esri World Imagery (online)
+//   2  Esri World Street Map (online)
 void setImagery(App& app, int layer) {
   if (app.pOverlay) {
     app.pTileset->getOverlays().remove(app.pOverlay);
+    app.pOverlay = nullptr;
   }
-  UrlTemplateRasterOverlayOptions options;
-  options.maximumLevel = 19;
-  std::string url;
-  if (layer == 1) {
-    url = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/"
-          "MapServer/tile/{z}/{y}/{x}";
-    options.credit = "Esri, HERE, Garmin, USGS, Intermap, INCREMENT P, NRCan, "
-                     "Esri Japan, METI, Esri China (Hong Kong), Esri Korea, "
-                     "Esri (Thailand), NGCC, (c) OpenStreetMap contributors, "
-                     "and the GIS User Community";
+
+  if (layer == 0) {
+    // Resolve the bundled tiles against the page's own URL.
+    char* base = static_cast<char*>(EM_ASM_PTR({
+      return stringToNewUTF8(new URL('NaturalEarthII/', document.baseURI).href);
+    }));
+    const std::string url(base);
+    std::free(base);
+    TileMapServiceRasterOverlayOptions options;
+    options.credit = "Natural Earth II (public domain)";
+    options.fileExtension = "jpg";
+    app.pOverlay = new TileMapServiceRasterOverlay("natural-earth", url, {},
+                                                   options);
   } else {
-    url = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/"
-          "MapServer/tile/{z}/{y}/{x}";
-    options.credit = "Esri, Maxar, Earthstar Geographics, and the GIS User "
-                     "Community";
+    UrlTemplateRasterOverlayOptions options;
+    options.maximumLevel = 19;
+    std::string url;
+    if (layer == 2) {
+      url = "https://server.arcgisonline.com/ArcGIS/rest/services/"
+            "World_Street_Map/MapServer/tile/{z}/{y}/{x}";
+      options.credit = "Esri, HERE, Garmin, USGS, Intermap, INCREMENT P, "
+                       "NRCan, Esri Japan, METI, Esri China (Hong Kong), Esri "
+                       "Korea, Esri (Thailand), NGCC, (c) OpenStreetMap "
+                       "contributors, and the GIS User Community";
+    } else {
+      url = "https://server.arcgisonline.com/ArcGIS/rest/services/"
+            "World_Imagery/MapServer/tile/{z}/{y}/{x}";
+      options.credit = "Esri, Maxar, Earthstar Geographics, and the GIS User "
+                       "Community";
+    }
+    app.pOverlay = new UrlTemplateRasterOverlay("esri", url, {}, options);
   }
-  app.pOverlay = new UrlTemplateRasterOverlay("imagery", url, {}, options);
   app.pTileset->getOverlays().add(app.pOverlay);
 }
 
@@ -952,7 +975,7 @@ int main() {
   options.maximumCachedBytes = 256LL * 1024 * 1024;
 
   app.pTileset = EllipsoidTilesetLoader::createTileset(externals, options);
-  setImagery(app, 0);
+  setImagery(app, 1);
 
   emscripten_set_mousedown_callback("#canvas", pApp, EM_TRUE, onMouseDown);
   emscripten_set_mouseup_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, pApp, EM_TRUE,

@@ -44,8 +44,9 @@
   <div class="sub">C++ Cesium Native compiled to WebAssembly, drawn with WebGL 2</div>
   <label>Imagery</label>
   <div class="row" id="layers">
-    <button data-layer="0" aria-pressed="true">Satellite</button>
-    <button data-layer="1" aria-pressed="false">Streets</button>
+    <button data-layer="1" aria-pressed="true">Satellite</button>
+    <button data-layer="2" aria-pressed="false">Streets</button>
+    <button data-layer="0" aria-pressed="false" title="Low-resolution tiles bundled with the page">Natural Earth</button>
   </div>
   <label>Fly to</label>
   <div class="row">
@@ -70,7 +71,7 @@
 </div>
 
 <div id="stats" class="panel">–</div>
-<div id="credits">Powered by Esri</div>
+<div id="credits"></div>
 
 <script>
   const statusEl = document.getElementById('status');
@@ -97,7 +98,8 @@
       `Camera        ${s.lat.toFixed(3)}°, ${s.lon.toFixed(3)}°  ${formatAltitude(s.altitude)}\n` +
       `Heading/tilt  ${((s.heading % 360) + 360) % 360 | 0}° / ${s.tilt | 0}°`;
     const credits = s.credits ? 'Imagery: ' + s.credits + ' · ' : '';
-    creditsEl.textContent = credits + 'Powered by Esri · Rendered with Cesium Native';
+    const esri = s.credits.includes('Esri') ? 'Powered by Esri · ' : '';
+    creditsEl.textContent = credits + esri + 'Rendered with Cesium Native';
   };
 
   function pressOnly(group, button) {

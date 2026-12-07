@@ -24,6 +24,12 @@ Interactive 3D visualization of **Oslo Airport Gardermoen (OSL / ENGM)** built w
 - Base maps: Esri World Imagery, Kartverket topo/grey, OpenStreetMap; with keys also Bing aerial,
   Cesium World Terrain, Cesium OSM Buildings and Google Photorealistic 3D Tiles
 
+## Cesium Native globe
+
+`cesium-native-globe/` is a separate small virtual globe written in C++ on Cesium Native and
+compiled to WebAssembly. The Pages workflow builds it and publishes it at `/globe/`. See
+[its README](cesium-native-globe/README.md).
+
 ## Traffic data
 
 `public/data/norway-traffic.json` is a committed snapshot. Refresh it with:

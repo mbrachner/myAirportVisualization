@@ -2,7 +2,7 @@ name: Deploy to GitHub Pages
 
 on:
   push:
-    branches: [main, claude/magical-gauss-vjcu2e]
+    branches: [main, claude/magical-gauss-vjcu2e, claude/focused-davinci-54ndrh]
   workflow_dispatch:
 
 permissions:
@@ -16,7 +16,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The Cesium Native globe (C++ compiled to WebAssembly), published under /globe/.
+  globe:
+    uses: ./.github/workflows/cesium-native-globe.yml
+
   build:
+    needs: globe
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -78,6 +83,16 @@ jobs:
         env:
           VITE_CESIUM_ION_TOKEN: ${{ secrets.CESIUM_ION_TOKEN }}
           VITE_GOOGLE_MAPS_API_KEY: ${{ secrets.GOOGLE_MAPS_API_KEY }}
+
+      - name: Add the Cesium Native globe under /globe/
+        uses: actions/download-artifact@v4
+        with:
+          name: cesium-native-globe
+          path: dist/globe
+
+      # The globe's offline imagery layer: Natural Earth II tiles from CesiumJS.
+      - name: Bundle Natural Earth II tiles for the globe
+        run: cp -r node_modules/cesium/Build/Cesium/Assets/Textures/NaturalEarthII dist/globe/NaturalEarthII
 
       - uses: actions/configure-pages@v5
 
