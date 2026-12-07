@@ -9,7 +9,7 @@ const browser = await chromium.launch({
   executablePath: process.env.CHROME_PATH || "/usr/bin/google-chrome",
   args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"],
 });
-const page = await browser.newPage({ viewport: { width: 1200, height: 750 } });
+const page = await browser.newPage({ viewport: { width: 640, height: 400 } });
 const problems = [];
 const logLines = [];
 page.on("console", (m) => {
@@ -35,15 +35,21 @@ await page.goto(url, { waitUntil: "load" });
 const last = async () => page.evaluate(() => window.__stats.at(-1) || null);
 
 const report = [];
+const images = [];
 for (const [label, fly] of [["Globe", null], ["Oslo Airport", [11.10, 60.19, 9000, 20, 55]]]) {
   if (fly) await page.evaluate((a) => Module.ccall("globe_fly_to", null, Array(5).fill("number"), a), fly);
   await page.waitForTimeout(20000);
   const s = await last();
   report.push(`${label}: ${s ? `drawn ${s.tilesRendered}, loaded ${s.tilesLoaded}, loading ${s.tilesLoading}, altitude ${Math.round(s.altitude)} m, credits "${s.credits}"` : "no stats"}`);
   if (screenshot) await page.screenshot({ path: screenshot.replace(".png", `-${label.replace(/\W+/g, "-")}.png`) });
+  // A small JPEG of the view, in an annotation, for checking the rendering
+  // from places that can't download workflow artifacts.
+  const jpeg = await page.screenshot({ type: "jpeg", quality: 30, scale: "css" });
+  images.push(`${label}: data:image/jpeg;base64,${jpeg.toString("base64")}`);
 }
 await browser.close();
 
+for (const img of images) console.log(`::notice title=Globe screenshot::${img}`);
 for (const line of report) console.log(`::notice title=Globe smoke test::${line}`);
 const esc = (t) => t.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
 for (const p of problems.slice(0, 10)) console.log(`::warning title=Globe console::${esc(p.slice(0, 3000))}`);

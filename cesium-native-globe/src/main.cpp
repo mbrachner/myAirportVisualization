@@ -374,28 +374,40 @@ public:
     }
   }
 
-  void attachRasterInMainThread(const Tile& /*tile*/,
+  // Note: the void* passed to attach and detach is the raster tile's renderer
+  // resources (what prepareRasterInMainThread returned), not the geometry
+  // tile's. The geometry tile's resources come from its content.
+  static GpuTile* geometryResources(const Tile& tile) {
+    const TileRenderContent* pRender = tile.getContent().getRenderContent();
+    return pRender ? static_cast<GpuTile*>(pRender->getRenderResources())
+                   : nullptr;
+  }
+
+  void attachRasterInMainThread(const Tile& tile,
                                 int32_t overlayTextureCoordinateID,
                                 const RasterOverlayTile& rasterTile,
                                 void* pMainThreadRendererResources,
                                 const glm::dvec2& translation,
                                 const glm::dvec2& scale) override {
-    auto* pGpu = static_cast<GpuTile*>(pMainThreadRendererResources);
-    auto* pRaster = static_cast<GpuRaster*>(rasterTile.getRendererResources());
+    GpuTile* pGpu = geometryResources(tile);
+    auto* pRaster = static_cast<GpuRaster*>(pMainThreadRendererResources);
     if (!pGpu || !pRaster || overlayTextureCoordinateID != 0) {
       return;
     }
+    std::erase_if(pGpu->rasters, [&](const RasterAttachment& a) {
+      return a.pRasterTile == &rasterTile;
+    });
     pGpu->rasters.push_back(RasterAttachment{&rasterTile, pRaster->texture,
                                              glm::vec2(translation),
                                              glm::vec2(scale)});
   }
 
-  void detachRasterInMainThread(const Tile& /*tile*/,
+  void detachRasterInMainThread(const Tile& tile,
                                 int32_t /*overlayTextureCoordinateID*/,
                                 const RasterOverlayTile& rasterTile,
-                                void* pMainThreadRendererResources) noexcept
+                                void* /*pMainThreadRendererResources*/) noexcept
       override {
-    auto* pGpu = static_cast<GpuTile*>(pMainThreadRendererResources);
+    GpuTile* pGpu = geometryResources(tile);
     if (!pGpu) {
       return;
     }
