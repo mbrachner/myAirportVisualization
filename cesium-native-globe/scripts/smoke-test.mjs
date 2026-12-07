@@ -11,10 +11,12 @@ const browser = await chromium.launch({
 });
 const page = await browser.newPage({ viewport: { width: 1200, height: 750 } });
 const problems = [];
+const logLines = [];
 page.on("console", (m) => {
+  logLines.push(`${m.type()}: ${m.text()}`);
   if (m.type() === "error" || m.type() === "warning") problems.push(`${m.type()}: ${m.text()}`);
 });
-page.on("pageerror", (e) => problems.push(`pageerror: ${e.message}`));
+page.on("pageerror", (e) => problems.push(`pageerror: ${e.message}\n${e.stack || ""}`));
 
 await page.addInitScript(() => {
   window.__stats = [];
@@ -43,7 +45,9 @@ for (const [label, fly] of [["Globe", null], ["Oslo Airport", [11.10, 60.19, 900
 await browser.close();
 
 for (const line of report) console.log(`::notice title=Globe smoke test::${line}`);
-for (const p of problems.slice(0, 10)) console.log(`::warning title=Globe console::${p.slice(0, 400)}`);
+const esc = (t) => t.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
+for (const p of problems.slice(0, 10)) console.log(`::warning title=Globe console::${esc(p.slice(0, 3000))}`);
+console.log(`::notice title=Globe console log::${esc(logLines.slice(0, 40).join("\n").slice(0, 3500))}`);
 const s0 = report.join(" ");
 if (!/drawn [1-9]/.test(s0)) {
   console.log("::error title=Globe smoke test::No tiles were drawn");

@@ -32,6 +32,11 @@ target_link_options(cesium-native-globe
     "SHELL:-sEXPORTED_RUNTIME_METHODS=ccall"
     "SHELL:-sEXPORTED_FUNCTIONS=_main,_globe_fly_to,_globe_set_imagery,_globe_zoom,_globe_set_max_sse"
     "SHELL:--shell-file ${GLOBE_SHELL}"
+    # Keep function names so errors in the browser console have a readable
+    # stack, and check for stack overflows and other runtime errors.
+    "--profiling-funcs"
+    "SHELL:-sASSERTIONS=1"
+    "SHELL:-sSTACK_OVERFLOW_CHECK=2"
 )
 
 set_target_properties(cesium-native-globe PROPERTIES
