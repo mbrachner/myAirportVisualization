@@ -1,0 +1,50 @@
+name: Build Cesium Native globe (WebAssembly)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/focused-davinci-54ndrh]
+    paths:
+      - cesium-native-globe/**
+      - .github/workflows/cesium-native-globe.yml
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        working-directory: cesium-native-globe
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Ninja and NASM
+        run: sudo apt-get update && sudo apt-get install -y ninja-build nasm
+
+      - name: Set up Emscripten
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: 4.0.13
+          actions-cache-folder: emsdk-cache
+
+      # Building Cesium Native's dependencies for wasm takes most of the time;
+      # keep vcpkg's binary packages between runs.
+      - name: Cache vcpkg packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/vcpkg/archives
+          key: vcpkg-wasm32-st-${{ hashFiles('cesium-native-globe/build.sh', 'cesium-native-globe/scripts/patch-cesium-native.sh') }}
+          restore-keys: vcpkg-wasm32-st-
+
+      - name: Build
+        run: ./build.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cesium-native-globe
+          path: cesium-native-globe/dist
+          if-no-files-found: error

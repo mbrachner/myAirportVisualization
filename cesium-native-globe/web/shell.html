@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cesium Native Globe (WebAssembly)</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #03050a;
+    font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; color: #e8edf5; }
+  #canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block;
+    touch-action: none; outline: none; cursor: grab; }
+  #canvas:active { cursor: grabbing; }
+  .panel { position: fixed; background: rgba(12, 18, 30, 0.82); border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 8px; padding: 10px 12px; backdrop-filter: blur(6px); }
+  #controls { top: 12px; left: 12px; width: 220px; }
+  #controls h1 { font-size: 14px; margin: 0 0 2px; font-weight: 600; }
+  #controls .sub { color: #8ea0b8; font-size: 12px; margin-bottom: 10px; }
+  #controls label { display: block; color: #8ea0b8; font-size: 11px; text-transform: uppercase;
+    letter-spacing: .05em; margin: 10px 0 4px; }
+  .row { display: flex; flex-wrap: wrap; gap: 4px; }
+  button { font: inherit; color: inherit; background: #1c2840; border: 1px solid #2c3b58;
+    border-radius: 5px; padding: 4px 8px; cursor: pointer; }
+  button:hover { background: #26365a; }
+  button[aria-pressed="true"] { background: #2f6fd6; border-color: #2f6fd6; }
+  #stats { bottom: 30px; left: 12px; font-variant-numeric: tabular-nums; color: #b8c4d6;
+    font-size: 12px; white-space: pre; }
+  #help { top: 12px; right: 12px; color: #8ea0b8; font-size: 12px; max-width: 240px; }
+  #credits { position: fixed; bottom: 0; left: 0; right: 0; padding: 4px 10px; font-size: 11px;
+    color: #a9b4c4; background: rgba(0,0,0,0.55); white-space: nowrap; overflow: hidden;
+    text-overflow: ellipsis; }
+  #status { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+    pointer-events: none; color: #8ea0b8; font-size: 14px; }
+  #status.error { color: #ff8a80; }
+  @media (max-width: 640px) { #help { display: none; } #controls { width: auto; right: 12px; } }
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
+<div id="status">Loading WebAssembly…</div>
+
+<div id="controls" class="panel">
+  <h1>Cesium Native Globe</h1>
+  <div class="sub">C++ Cesium Native compiled to WebAssembly, drawn with WebGL 2</div>
+  <label>Imagery</label>
+  <div class="row" id="layers">
+    <button data-layer="0" aria-pressed="true">Satellite</button>
+    <button data-layer="1" aria-pressed="false">Streets</button>
+  </div>
+  <label>Fly to</label>
+  <div class="row">
+    <button data-fly="10,50,20000000,0,0">Globe</button>
+    <button data-fly="11.10,60.19,9000,20,55">Oslo Airport</button>
+    <button data-fly="86.92,27.99,40000,200,60">Everest</button>
+    <button data-fly="-112.11,36.10,30000,30,60">Grand Canyon</button>
+    <button data-fly="-74.01,40.71,6000,25,50">New York</button>
+    <button data-fly="151.21,-33.86,8000,0,55">Sydney</button>
+  </div>
+  <label>Detail</label>
+  <div class="row" id="detail">
+    <button data-sse="4" aria-pressed="false">Low</button>
+    <button data-sse="2" aria-pressed="true">Normal</button>
+    <button data-sse="1" aria-pressed="false">High</button>
+  </div>
+</div>
+
+<div id="help" class="panel">
+  Drag to pan · scroll or pinch to zoom<br>
+  Right-drag or Shift-drag to tilt and turn
+</div>
+
+<div id="stats" class="panel">–</div>
+<div id="credits">Powered by Esri</div>
+
+<script>
+  const statusEl = document.getElementById('status');
+  const statsEl = document.getElementById('stats');
+  const creditsEl = document.getElementById('credits');
+
+  function setStatus(text, isError) {
+    statusEl.textContent = text;
+    statusEl.classList.toggle('error', !!isError);
+  }
+
+  window.globeError = (message) => setStatus(message, true);
+  window.globeReady = () => setStatus('');
+
+  function formatAltitude(m) {
+    return m >= 10000 ? (m / 1000).toFixed(0) + ' km' : m.toFixed(0) + ' m';
+  }
+
+  window.globeStats = (s) => {
+    statsEl.textContent =
+      `Tiles drawn   ${s.tilesRendered}\n` +
+      `Tiles loaded  ${s.tilesLoaded}\n` +
+      `Loading       ${s.tilesLoading} (${s.requests} requests, ${s.tasks} tasks)\n` +
+      `Camera        ${s.lat.toFixed(3)}°, ${s.lon.toFixed(3)}°  ${formatAltitude(s.altitude)}\n` +
+      `Heading/tilt  ${((s.heading % 360) + 360) % 360 | 0}° / ${s.tilt | 0}°`;
+    const credits = s.credits ? 'Imagery: ' + s.credits + ' · ' : '';
+    creditsEl.textContent = credits + 'Powered by Esri · Rendered with Cesium Native';
+  };
+
+  function pressOnly(group, button) {
+    for (const b of group.querySelectorAll('button')) {
+      b.setAttribute('aria-pressed', b === button ? 'true' : 'false');
+    }
+  }
+
+  document.getElementById('layers').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-layer]');
+    if (!b || !window.Module.calledRun) return;
+    Module.ccall('globe_set_imagery', null, ['number'], [Number(b.dataset.layer)]);
+    pressOnly(e.currentTarget, b);
+  });
+
+  document.getElementById('detail').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-sse]');
+    if (!b || !window.Module.calledRun) return;
+    Module.ccall('globe_set_max_sse', null, ['number'], [Number(b.dataset.sse)]);
+    pressOnly(e.currentTarget, b);
+  });
+
+  document.getElementById('controls').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-fly]');
+    if (!b || !window.Module.calledRun) return;
+    const [lon, lat, range, heading, tilt] = b.dataset.fly.split(',').map(Number);
+    Module.ccall('globe_fly_to', null,
+      ['number', 'number', 'number', 'number', 'number'], [lon, lat, range, heading, tilt]);
+  });
+
+  var Module = {
+    canvas: document.getElementById('canvas'),
+    print: (text) => console.log(text),
+    printErr: (text) => console.warn(text),
+    onAbort: (what) => setStatus('The WebAssembly module stopped: ' + what, true),
+    setStatus: (text) => { if (text) setStatus(text); },
+  };
+  window.Module = Module;
+
+  if (!document.createElement('canvas').getContext('webgl2')) {
+    setStatus('This page needs WebGL 2.', true);
+  }
+</script>
+{{{ SCRIPT }}}
+</body>
+</html>
