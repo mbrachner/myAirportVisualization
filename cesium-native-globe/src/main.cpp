@@ -573,19 +573,23 @@ void main() {
 // northern edge, so v is flipped when sampling. Fragments outside this raster
 // tile's [0,1] range belong to a neighbouring raster tile and are discarded,
 // with a small tolerance so that rounding at a tile's own edge doesn't punch
-// a line of holes into it.
+// a line of holes into it. The first (coarsest) raster on a tile is not
+// trimmed: it covers the whole tile, extending its edge pixels, because a
+// combined raster tile's rectangle can fall a fraction of a pixel short of
+// the geometry tile, which would otherwise leave dark slivers at the edges.
 const char* kFragmentShader = R"(#version 300 es
 precision highp float;
 in vec2 vUv;
 in vec3 vEye;
 uniform sampler2D uImage;
 uniform bool uHasImage;
+uniform bool uTrim;
 out vec4 fragColor;
 void main() {
   vec3 color;
   if (uHasImage) {
     const float e = 1e-3;
-    if (vUv.x < -e || vUv.x > 1.0 + e || vUv.y < -e || vUv.y > 1.0 + e) discard;
+    if (uTrim && (vUv.x < -e || vUv.x > 1.0 + e || vUv.y < -e || vUv.y > 1.0 + e)) discard;
     vec2 uv = clamp(vUv, 0.0, 1.0);
     color = texture(uImage, vec2(uv.x, 1.0 - uv.y)).rgb;
   } else {
@@ -682,7 +686,7 @@ struct App {
   EMSCRIPTEN_WEBGL_CONTEXT_HANDLE context = 0;
   GLuint program = 0;
   GLint uModelView = -1, uProjection = -1, uTranslation = -1, uScale = -1,
-        uImage = -1, uHasImage = -1;
+        uImage = -1, uHasImage = -1, uTrim = -1;
 
   OrbitCamera camera;
   int width = 1, height = 1;
@@ -834,7 +838,10 @@ void drawTile(App& app, const Tile& tile, const glm::dmat4& view) {
       // One pass per attached raster tile, coarsest first. Each pass draws
       // only the part of the geometry tile that its raster tile covers.
       glUniform1i(app.uHasImage, 1);
+      bool first = true;
       for (const RasterAttachment& raster : pGpu->rasters) {
+        glUniform1i(app.uTrim, first ? 0 : 1);
+        first = false;
         if (raster.pRaster->freed) {
           ++gDiagnostics.staleAttachments;
         }
@@ -1109,6 +1116,7 @@ int main() {
   app.uScale = glGetUniformLocation(app.program, "uScale");
   app.uImage = glGetUniformLocation(app.program, "uImage");
   app.uHasImage = glGetUniformLocation(app.program, "uHasImage");
+  app.uTrim = glGetUniformLocation(app.program, "uTrim");
 
   app.pTaskProcessor = std::make_shared<MainLoopTaskProcessor>();
   app.pAsyncSystem = std::make_unique<AsyncSystem>(app.pTaskProcessor);
