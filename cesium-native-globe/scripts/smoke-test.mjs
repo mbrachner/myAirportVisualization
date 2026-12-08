@@ -36,22 +36,44 @@ const last = async () => page.evaluate(() => window.__stats.at(-1) || null);
 
 const report = [];
 const images = [];
-for (const [label, fly] of [["Globe", null], ["Oslo Airport", [11.10, 60.19, 9000, 20, 55]]]) {
-  if (fly) await page.evaluate((a) => Module.ccall("globe_fly_to", null, Array(5).fill("number"), a), fly);
-  await page.waitForTimeout(20000);
-  const s = await last();
-  report.push(`${label}: ${s ? `drawn ${s.tilesRendered}, loaded ${s.tilesLoaded}, loading ${s.tilesLoading}, altitude ${Math.round(s.altitude)} m, credits "${s.credits}"` : "no stats"}`);
-  if (screenshot) await page.screenshot({ path: screenshot.replace(".png", `-${label.replace(/\W+/g, "-")}.png`) });
-  // A small JPEG of the view, in an annotation, for checking the rendering
-  // from places that can't download workflow artifacts.
+const fly = (a) => page.evaluate((args) => Module.ccall("globe_fly_to", null, Array(5).fill("number"), args), a);
+const statsLine = (label, s) =>
+  `${label}: ${s ? `drawn ${s.tilesRendered}, loaded ${s.tilesLoaded}, loading ${s.tilesLoading}, altitude ${Math.round(s.altitude)} m` : "no stats"}`;
+
+// A small JPEG of the view, in an annotation, for checking the rendering
+// from places that can't download workflow artifacts.
+async function smallShot(label, settleMs) {
   await page.setViewportSize({ width: 360, height: 225 });
   await page.addStyleTag({ content: ".panel, #credits { display: none !important; }" });
-  await page.waitForTimeout(8000);
+  await page.waitForTimeout(settleMs);
   const jpeg = await page.screenshot({ type: "jpeg", quality: 35, scale: "css" });
-  await page.setViewportSize({ width: 1200, height: 750 });
   images.push([label, jpeg.toString("base64")]);
 }
+
+for (const [label, view] of [["Globe", null], ["Oslo Airport", [11.10, 60.19, 9000, 20, 55]]]) {
+  if (view) await fly(view);
+  await page.setViewportSize({ width: 1200, height: 750 });
+  await page.waitForTimeout(20000);
+  report.push(statsLine(label, await last()));
+  if (screenshot) await page.screenshot({ path: screenshot.replace(".png", `-${label.replace(/\W+/g, "-")}.png`) });
+  await smallShot(label, 8000);
+}
+
+// Turning: drag the globe around while tiles load, and capture the view
+// straight away, when missing imagery would show as holes.
+await fly([10, 50, 4000000, 0, 0]);
+await page.waitForTimeout(15000);
+for (let i = 0; i < 12; i++) {
+  await page.mouse.move(120, 112);
+  await page.mouse.down();
+  await page.mouse.move(240, 100 + (i % 3) * 10, { steps: 6 });
+  await page.mouse.up();
+}
+report.push(statsLine("Turning", await last()));
+await smallShot("Turning", 1500);
 await browser.close();
+
+const esc = (t) => t.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
 
 // Annotations are cut off at 4096 characters, so send the images in parts.
 for (const [label, b64] of images) {
@@ -59,8 +81,7 @@ for (const [label, b64] of images) {
   parts.forEach((part, i) =>
     console.log(`::notice title=Globe screenshot ${label} ${i + 1}/${parts.length}::${part}`));
 }
-for (const line of report) console.log(`::notice title=Globe smoke test::${line}`);
-const esc = (t) => t.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
+console.log(`::notice title=Globe smoke test::${esc(report.join("\n"))}`);
 for (const p of problems.slice(0, 10)) console.log(`::warning title=Globe console::${esc(p.slice(0, 3000))}`);
 console.log(`::notice title=Globe console log::${esc(logLines.slice(0, 40).join("\n").slice(0, 3500))}`);
 const s0 = report.join(" ");

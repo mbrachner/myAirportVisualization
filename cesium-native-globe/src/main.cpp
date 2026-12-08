@@ -394,12 +394,22 @@ public:
     if (!pGpu || !pRaster || overlayTextureCoordinateID != 0) {
       return;
     }
-    std::erase_if(pGpu->rasters, [&](const RasterAttachment& a) {
-      return a.pRasterTile == &rasterTile;
-    });
-    pGpu->rasters.push_back(RasterAttachment{&rasterTile, pRaster->texture,
-                                             glm::vec2(translation),
-                                             glm::vec2(scale)});
+    // A geometry tile can have several raster mappings, and while their own
+    // imagery loads, several of them may attach the same ancestor raster
+    // tile. Cesium Native pairs every attach with one detach, so keep one
+    // entry per attach. Entries are ordered from the coarsest (covering the
+    // most of the tile) to the finest, which is the order they are drawn in,
+    // so detailed imagery ends up on top.
+    RasterAttachment attachment{&rasterTile, pRaster->texture,
+                                glm::vec2(translation), glm::vec2(scale)};
+    const double coverage = 1.0 / std::max(1e-12, scale.x * scale.y);
+    auto it = std::find_if(
+        pGpu->rasters.begin(), pGpu->rasters.end(),
+        [&](const RasterAttachment& a) {
+          return 1.0 / std::max(1e-12, double(a.scale.x) * a.scale.y) <
+                 coverage;
+        });
+    pGpu->rasters.insert(it, attachment);
   }
 
   void detachRasterInMainThread(const Tile& tile,
@@ -411,9 +421,13 @@ public:
     if (!pGpu) {
       return;
     }
-    std::erase_if(pGpu->rasters, [&](const RasterAttachment& a) {
-      return a.pRasterTile == &rasterTile;
-    });
+    // Remove one entry: other mappings may still use the same raster tile.
+    auto it = std::find_if(
+        pGpu->rasters.begin(), pGpu->rasters.end(),
+        [&](const RasterAttachment& a) { return a.pRasterTile == &rasterTile; });
+    if (it != pGpu->rasters.end()) {
+      pGpu->rasters.erase(it);
+    }
   }
 };
 
@@ -430,6 +444,7 @@ uniform vec2 uTranslation;
 uniform vec2 uScale;
 out vec2 vUv;
 out vec3 vEye;
+invariant gl_Position;
 void main() {
   vec4 eye = uModelView * vec4(aPosition, 1.0);
   vEye = eye.xyz;
@@ -687,12 +702,14 @@ void drawTile(App& app, const Tile& tile, const glm::dmat4& view) {
       }
     };
 
-    if (pGpu->rasters.empty() || !prim.hasOverlayUvs) {
-      glUniform1i(app.uHasImage, 0);
-      draw();
-    } else {
-      // One pass per raster tile; each pass fills the part of the geometry
-      // tile that its raster tile covers.
+    // Base pass over the whole tile, so that parts not (yet) covered by
+    // imagery never leave a hole to the far side of the globe.
+    glUniform1i(app.uHasImage, 0);
+    draw();
+
+    if (prim.hasOverlayUvs && !pGpu->rasters.empty()) {
+      // One pass per attached raster tile, coarsest first. Each pass draws
+      // only the part of the geometry tile that its raster tile covers.
       glUniform1i(app.uHasImage, 1);
       for (const RasterAttachment& raster : pGpu->rasters) {
         glBindTexture(GL_TEXTURE_2D, raster.texture);
