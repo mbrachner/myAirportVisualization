@@ -9,7 +9,7 @@ const browser = await chromium.launch({
   executablePath: process.env.CHROME_PATH || "/usr/bin/google-chrome",
   args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"],
 });
-const page = await browser.newPage({ viewport: { width: 640, height: 400 } });
+const page = await browser.newPage({ viewport: { width: 1200, height: 750 } });
 const problems = [];
 const logLines = [];
 page.on("console", (m) => {
@@ -44,12 +44,20 @@ for (const [label, fly] of [["Globe", null], ["Oslo Airport", [11.10, 60.19, 900
   if (screenshot) await page.screenshot({ path: screenshot.replace(".png", `-${label.replace(/\W+/g, "-")}.png`) });
   // A small JPEG of the view, in an annotation, for checking the rendering
   // from places that can't download workflow artifacts.
-  const jpeg = await page.screenshot({ type: "jpeg", quality: 30, scale: "css" });
-  images.push(`${label}: data:image/jpeg;base64,${jpeg.toString("base64")}`);
+  await page.setViewportSize({ width: 360, height: 225 });
+  await page.waitForTimeout(8000);
+  const jpeg = await page.screenshot({ type: "jpeg", quality: 35, scale: "css" });
+  await page.setViewportSize({ width: 1200, height: 750 });
+  images.push([label, jpeg.toString("base64")]);
 }
 await browser.close();
 
-for (const img of images) console.log(`::notice title=Globe screenshot::${img}`);
+// Annotations are cut off at 4096 characters, so send the images in parts.
+for (const [label, b64] of images) {
+  const parts = b64.match(/.{1,4000}/g);
+  parts.forEach((part, i) =>
+    console.log(`::notice title=Globe screenshot ${label} ${i + 1}/${parts.length}::${part}`));
+}
 for (const line of report) console.log(`::notice title=Globe smoke test::${line}`);
 const esc = (t) => t.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
 for (const p of problems.slice(0, 10)) console.log(`::warning title=Globe console::${esc(p.slice(0, 3000))}`);
