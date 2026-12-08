@@ -11,6 +11,7 @@
 
 #include "WebAssetAccessor.h"
 
+#include <Cesium3DTiles/BoundingVolume.h>
 #include <Cesium3DTilesSelection/EllipsoidTilesetLoader.h>
 #include <Cesium3DTilesSelection/IPrepareRendererResources.h>
 #include <Cesium3DTilesSelection/Tile.h>
@@ -24,6 +25,8 @@
 #include <CesiumAsync/ITaskProcessor.h>
 #include <CesiumGeospatial/Cartographic.h>
 #include <CesiumGeospatial/Ellipsoid.h>
+#include <CesiumGeospatial/GlobeRectangle.h>
+#include <CesiumGeospatial/Projection.h>
 #include <CesiumGltf/AccessorView.h>
 #include <CesiumGltf/Model.h>
 #include <CesiumGltfContent/GltfUtilities.h>
@@ -123,9 +126,19 @@ struct GpuPrimitive {
   bool hasOverlayUvs = false;
 };
 
+// An imagery texture. Shared by the raster tile that owns it and by every
+// geometry tile it is attached to, so the GL texture lives until the last of
+// them lets go. A tile can then never draw a texture whose GL name has been
+// reused for other imagery.
+struct GpuRaster {
+  GLuint texture = 0;
+  bool freed = false;  // the raster tile has released it
+  ~GpuRaster() { glDeleteTextures(1, &texture); }
+};
+
 struct RasterAttachment {
   const RasterOverlayTile* pRasterTile = nullptr;
-  GLuint texture = 0;
+  std::shared_ptr<GpuRaster> pRaster;
   glm::vec2 translation{0.0f};
   glm::vec2 scale{1.0f};
 };
@@ -141,9 +154,19 @@ struct CpuRaster {
   std::vector<std::byte> rgba;
 };
 
-struct GpuRaster {
-  GLuint texture = 0;
+// What prepareRasterInMainThread hands to Cesium Native.
+struct GpuRasterHandle {
+  std::shared_ptr<GpuRaster> pRaster;
 };
+
+// Consistency counters, shown in the stats panel and checked by the smoke
+// test: attachments still drawn after their raster tile was freed, and
+// attachments whose imagery does not overlap the tile it is attached to.
+struct RasterDiagnostics {
+  int staleAttachments = 0;
+  int mismatchedAttachments = 0;
+};
+RasterDiagnostics gDiagnostics;
 
 void copyIndices(const Model& model, int32_t accessorIndex,
                  std::vector<uint32_t>& out) {
@@ -348,7 +371,8 @@ public:
     if (!pCpu) {
       return nullptr;
     }
-    auto* pGpu = new GpuRaster();
+    auto* pHandle = new GpuRasterHandle{std::make_shared<GpuRaster>()};
+    GpuRaster* pGpu = pHandle->pRaster.get();
     glGenTextures(1, &pGpu->texture);
     glBindTexture(GL_TEXTURE_2D, pGpu->texture);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
@@ -360,17 +384,17 @@ public:
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    return pGpu;
+    return pHandle;
   }
 
   void freeRaster(const RasterOverlayTile& /*rasterTile*/,
                   void* pLoadThreadResult,
                   void* pMainThreadResult) noexcept override {
     delete static_cast<CpuRaster*>(pLoadThreadResult);
-    auto* pGpu = static_cast<GpuRaster*>(pMainThreadResult);
-    if (pGpu) {
-      glDeleteTextures(1, &pGpu->texture);
-      delete pGpu;
+    auto* pHandle = static_cast<GpuRasterHandle*>(pMainThreadResult);
+    if (pHandle) {
+      pHandle->pRaster->freed = true;
+      delete pHandle;  // the texture goes once no tile uses it any more
     }
   }
 
@@ -390,9 +414,20 @@ public:
                                 const glm::dvec2& translation,
                                 const glm::dvec2& scale) override {
     GpuTile* pGpu = geometryResources(tile);
-    auto* pRaster = static_cast<GpuRaster*>(pMainThreadRendererResources);
-    if (!pGpu || !pRaster || overlayTextureCoordinateID != 0) {
+    auto* pHandle = static_cast<GpuRasterHandle*>(pMainThreadRendererResources);
+    if (!pGpu || !pHandle || overlayTextureCoordinateID != 0) {
       return;
+    }
+
+    // Check that this imagery actually covers part of the tile.
+    const std::optional<GlobeRectangle> geometryRectangle =
+        Cesium3DTiles::estimateGlobeRectangle(tile.getBoundingVolume());
+    if (geometryRectangle) {
+      const CesiumGeometry::Rectangle projected = projectRectangleSimple(
+          rasterTile.getTileProvider().getProjection(), *geometryRectangle);
+      if (!projected.overlaps(rasterTile.getRectangle())) {
+        ++gDiagnostics.mismatchedAttachments;
+      }
     }
     // A geometry tile can have several raster mappings, and while their own
     // imagery loads, several of them may attach the same ancestor raster
@@ -400,7 +435,7 @@ public:
     // entry per attach. Entries are ordered from the coarsest (covering the
     // most of the tile) to the finest, which is the order they are drawn in,
     // so detailed imagery ends up on top.
-    RasterAttachment attachment{&rasterTile, pRaster->texture,
+    RasterAttachment attachment{&rasterTile, pHandle->pRaster,
                                 glm::vec2(translation), glm::vec2(scale)};
     const double coverage = 1.0 / std::max(1e-12, scale.x * scale.y);
     auto it = std::find_if(
@@ -712,7 +747,10 @@ void drawTile(App& app, const Tile& tile, const glm::dmat4& view) {
       // only the part of the geometry tile that its raster tile covers.
       glUniform1i(app.uHasImage, 1);
       for (const RasterAttachment& raster : pGpu->rasters) {
-        glBindTexture(GL_TEXTURE_2D, raster.texture);
+        if (raster.pRaster->freed) {
+          ++gDiagnostics.staleAttachments;
+        }
+        glBindTexture(GL_TEXTURE_2D, raster.pRaster->texture);
         glUniform2fv(app.uTranslation, 1, glm::value_ptr(raster.translation));
         glUniform2fv(app.uScale, 1, glm::value_ptr(raster.scale));
         draw();
@@ -748,7 +786,8 @@ void publishStats(App& app, const ViewUpdateResult& result) {
         tasks: $3, requests: $4,
         lon: $5, lat: $6, altitude: $7,
         heading: $8, tilt: $9,
-        credits: UTF8ToString($10)
+        credits: UTF8ToString($10),
+        staleRasterDraws: $11, mismatchedAttachments: $12
       });
     }
   },
@@ -759,7 +798,8 @@ void publishStats(App& app, const ViewUpdateResult& result) {
   static_cast<int>(app.pAssetAccessor->activeRequests()),
   glm::degrees(app.camera.longitude), glm::degrees(app.camera.latitude),
   altitude, glm::degrees(app.camera.heading), glm::degrees(app.camera.tilt),
-  credits.c_str());
+  credits.c_str(), gDiagnostics.staleAttachments,
+  gDiagnostics.mismatchedAttachments);
   // clang-format on
 }
 

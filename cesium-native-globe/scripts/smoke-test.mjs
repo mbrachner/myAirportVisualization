@@ -38,7 +38,7 @@ const report = [];
 const images = [];
 const fly = (a) => page.evaluate((args) => Module.ccall("globe_fly_to", null, Array(5).fill("number"), args), a);
 const statsLine = (label, s) =>
-  `${label}: ${s ? `drawn ${s.tilesRendered}, loaded ${s.tilesLoaded}, loading ${s.tilesLoading}, altitude ${Math.round(s.altitude)} m` : "no stats"}`;
+  `${label}: ${s ? `drawn ${s.tilesRendered}, loaded ${s.tilesLoaded}, loading ${s.tilesLoading}, altitude ${Math.round(s.altitude)} m, stale raster draws ${s.staleRasterDraws}, mismatched attachments ${s.mismatchedAttachments}` : "no stats"}`;
 
 // A small JPEG of the view, in an annotation, for checking the rendering
 // from places that can't download workflow artifacts.
