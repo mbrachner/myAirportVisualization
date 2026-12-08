@@ -46,5 +46,7 @@ cmake --build "$BUILD" --target cesium-native-globe --parallel
 rm -rf "$HERE/dist"
 mkdir -p "$HERE/dist"
 cp "$BUILD/globe/index.html" "$BUILD/globe/index.js" "$BUILD/globe/index.wasm" "$HERE/dist/"
+# The CesiumJS twin and the benchmark page comparing the two (Cesium.js itself is added by the Pages workflow).
+cp "$HERE/web/cesiumjs.html" "$HERE/web/bench.html" "$HERE/dist/"
 ls -la "$HERE/dist"
 echo "Built $HERE/dist. Serve it with: python3 -m http.server -d \"$HERE/dist\" 8080"

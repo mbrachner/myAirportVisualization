@@ -701,6 +701,7 @@ struct App {
 
   double lastStatsTime = 0.0;
   double lastFrameTime = 0.0;
+  int lastLoadQueue = 0;  // tiles waiting to load, from the last update
 };
 
 App* gApp = nullptr;
@@ -782,6 +783,16 @@ void setImagery(App& app, int layer) {
             "World_Imagery/MapServer/tile/{z}/{reverseY}/{x}";
       options.credit = "Esri, Maxar, Earthstar Geographics, and the GIS User "
                        "Community";
+    }
+    // An optional query string for the tile URLs (?tq=... on the page), used
+    // by the benchmark to keep runs from sharing the browser's tile cache.
+    char* tq = static_cast<char*>(EM_ASM_PTR({
+      const v = new URLSearchParams(location.search).get('tq');
+      return v ? stringToNewUTF8(v) : 0;
+    }));
+    if (tq) {
+      url += "?tq=" + std::string(tq);
+      std::free(tq);
     }
     app.pOverlay = new UrlTemplateRasterOverlay("esri", url, {}, options);
   }
@@ -927,6 +938,8 @@ void frame(void* userData) {
   const ViewUpdateResult& result = app.pTileset->updateViewGroup(
       app.pTileset->getDefaultViewGroup(), {viewState}, deltaSeconds);
   app.pTileset->loadTiles();
+  app.lastLoadQueue = result.workerThreadTileLoadQueueLength +
+                      result.mainThreadTileLoadQueueLength;
 
   // Near and far planes: nothing on a bare ellipsoid is closer than the
   // camera's height, and nothing visible is farther than the horizon.
@@ -1074,6 +1087,15 @@ EMSCRIPTEN_KEEPALIVE void globe_fly_to(double lonDeg, double latDeg,
 EMSCRIPTEN_KEEPALIVE void globe_set_imagery(int layer) {
   if (!gApp) return;
   setImagery(*gApp, layer);
+}
+
+// Work still outstanding: queued tile loads, background tasks and open
+// requests. Zero means the current view is fully loaded.
+EMSCRIPTEN_KEEPALIVE int globe_pending_work() {
+  if (!gApp) return -1;
+  return gApp->lastLoadQueue +
+         static_cast<int>(gApp->pTaskProcessor->pending()) +
+         gApp->pAssetAccessor->activeRequests();
 }
 
 EMSCRIPTEN_KEEPALIVE void globe_zoom(double factor) {

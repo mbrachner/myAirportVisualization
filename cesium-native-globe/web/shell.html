@@ -36,6 +36,7 @@
   #controls summary::-webkit-details-marker { display: none; }
   #controls summary h1::after { content: " ▾"; color: #8ea0b8; font-weight: 400; }
   #controls:not([open]) summary h1::after { content: " ▸"; }
+  .bench .panel, .bench #credits { display: none !important; }
   @media (max-width: 640px) {
     #help, #stats { display: none; }
     #controls { right: 12px; width: auto; max-height: calc(100% - 60px); overflow: auto; }
@@ -91,7 +92,23 @@
   }
 
   window.globeError = (message) => setStatus(message, true);
-  window.globeReady = () => setStatus('');
+  // The API that bench.html drives; cesiumjs.html offers the same one.
+  let resolveReady;
+  window.bench = {
+    engine: 'Cesium Native (WebAssembly)',
+    ready: new Promise((r) => (resolveReady = r)),
+    setView: (lon, lat, range, heading, tilt) => Module.ccall('globe_fly_to', null,
+      ['number', 'number', 'number', 'number', 'number'], [lon, lat, range, heading, tilt]),
+    pending: () => Module.ccall('globe_pending_work', 'number', [], []),
+    memory: () => ({
+      jsHeap: performance.memory ? performance.memory.usedJSHeapSize : null,
+      wasmHeap: Module.HEAP8 ? Module.HEAP8.buffer.byteLength : null,
+    }),
+  };
+  window.globeReady = () => { setStatus(''); resolveReady(); };
+  if (new URLSearchParams(location.search).has('bench')) {
+    document.documentElement.classList.add('bench');
+  }
 
   function formatAltitude(m) {
     return m >= 10000 ? (m / 1000).toFixed(0) + ' km' : m.toFixed(0) + ' m';

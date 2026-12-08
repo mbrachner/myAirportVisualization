@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Globe benchmark: Cesium Native vs CesiumJS</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #0b1020; color: #e8edf5;
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1320px; margin: 0 auto; padding: 24px 20px 48px; }
+  h1 { font-size: 26px; margin: 0 0 6px; }
+  p { color: #b8c4d6; max-width: 72ch; margin: 6px 0; }
+  .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 16px 0; }
+  button, select { font: inherit; color: inherit; background: #1c2840; border: 1px solid #2c3b58;
+    border-radius: 6px; padding: 8px 14px; min-height: 40px; }
+  button { background: #2f6fd6; border-color: #2f6fd6; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  #status { color: #8ea0b8; }
+  #stage { width: 1280px; max-width: 100%; aspect-ratio: 16 / 9; background: #03050a;
+    border: 1px solid #2c3b58; border-radius: 6px; overflow: hidden; }
+  #stage iframe { width: 1280px; height: 720px; border: 0; display: block; }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; margin-top: 18px; min-width: 640px; }
+  th, td { padding: 6px 12px; border-bottom: 1px solid #22304a; text-align: right; white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; color: #b8c4d6; }
+  thead th { color: #8ea0b8; font-weight: 500; }
+  td.better { color: #7ee2a8; font-weight: 600; }
+  .note { font-size: 13px; color: #8ea0b8; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Cesium Native (WebAssembly) vs CesiumJS</h1>
+  <p>Both pages draw the same globe: WGS84 ellipsoid without terrain, Esri World Imagery,
+    50° vertical field of view, maximum screen-space error 2, device resolution, 1280×720.
+    Each run drives the same camera script and requests tiles with its own cache-busting token,
+    so no run reuses another's cached imagery.</p>
+  <div class="controls">
+    <button id="start">Run benchmark</button>
+    <label>Rounds <select id="rounds"><option>1</option><option selected>2</option><option>3</option></select></label>
+    <span id="status">Takes about 3 minutes per round. Keep this tab in the foreground.</span>
+  </div>
+  <div id="stage"></div>
+  <div class="scroll"><table id="results" hidden></table></div>
+  <p class="note">Load times depend on the network and on Esri's servers as much as on the engine.
+    The memory figures cover the page's JavaScript heap and the WebAssembly heap, not GPU memory or
+    CesiumJS's web workers. Frame times are measured with requestAnimationFrame inside the page
+    while the camera moves.</p>
+</main>
+<script>
+{
+  const ENGINES = [
+    { id: 'wasm', name: 'Cesium Native (wasm)', url: 'index.html' },
+    { id: 'cesiumjs', name: 'CesiumJS', url: 'cesiumjs.html' },
+  ];
+  const VIEWS = [
+    { name: 'Europe, 3000 km', view: [10, 50, 3e6, 0, 0] },
+    { name: 'Oslo Airport, 9 km, tilted 55°', view: [11.10, 60.19, 9000, 20, 55] },
+    { name: 'Madagascar, 3000 km', view: [47, -19, 3e6, 0, 0] },
+  ];
+  const LOAD_TIMEOUT_MS = 90000;
+  const MOTION_MS = 10000;
+
+  const stage = document.getElementById('stage');
+  const statusEl = document.getElementById('status');
+  const startBtn = document.getElementById('start');
+  const roundsEl = document.getElementById('rounds');
+  const table = document.getElementById('results');
+  const setStatus = (t) => { statusEl.textContent = t; };
+
+  const nextFrame = (win) => new Promise((r) => win.requestAnimationFrame(r));
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  // Loaded: no outstanding work for 10 frames in a row, at least 10 frames
+  // after the camera moved (so tile selection has seen the new view).
+  async function waitLoaded(win) {
+    const start = performance.now();
+    for (let i = 0; i < 10; i++) await nextFrame(win);
+    let quiet = 0;
+    while (performance.now() - start < LOAD_TIMEOUT_MS) {
+      await nextFrame(win);
+      quiet = win.bench.pending() === 0 ? quiet + 1 : 0;
+      if (quiet >= 10) return performance.now() - start;
+    }
+    return null;
+  }
+
+  function percentile(sorted, p) {
+    if (!sorted.length) return null;
+    return sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))];
+  }
+
+  async function runEngine(engine) {
+    const token = Math.random().toString(36).slice(2);
+    const frame = document.createElement('iframe');
+    stage.replaceChildren(frame);
+    const t0 = performance.now();
+    frame.src = `${engine.url}?bench&tq=${token}`;
+    await new Promise((r) => frame.addEventListener('load', r, { once: true }));
+    const win = frame.contentWindow;
+    while (!win.bench) await sleep(20);
+    await win.bench.ready;
+    const result = { engine: engine.name, version: win.bench.engine };
+    result.firstFrameMs = performance.now() - t0;
+    const initial = await waitLoaded(win);
+    result.initialLoadedMs = initial === null ? null : performance.now() - t0;
+
+    result.views = [];
+    for (const v of VIEWS) {
+      setStatus(`${engine.name}: ${v.name}`);
+      win.bench.setView(...v.view);
+      result.views.push(await waitLoaded(win));
+    }
+
+    // Motion: turn and pan the camera for 10 s, driven by time so both
+    // engines move the same way however fast they draw.
+    setStatus(`${engine.name}: moving the camera`);
+    win.bench.setView(10, 50, 3e6, 0, 30);
+    await waitLoaded(win);
+    const stamps = [];
+    const motionStart = performance.now();
+    while (performance.now() - motionStart < MOTION_MS) {
+      const ts = await nextFrame(win);
+      stamps.push(ts);
+      const t = (performance.now() - motionStart) / 1000;
+      win.bench.setView(10 + 4 * t, 50 - 1.5 * t, 3e6, 18 * t, 30);
+    }
+    const intervals = stamps.slice(1).map((s, i) => s - stamps[i]).sort((a, b) => a - b);
+    result.fps = intervals.length / (MOTION_MS / 1000);
+    result.frameMedian = percentile(intervals, 0.5);
+    result.frameP95 = percentile(intervals, 0.95);
+    result.frameMax = intervals.at(-1) ?? null;
+    result.longFrames = intervals.filter((x) => x > 50).length;
+
+    setStatus(`${engine.name}: settling`);
+    await waitLoaded(win);
+    const mem = win.bench.memory();
+    result.jsHeapMB = mem.jsHeap == null ? null : mem.jsHeap / 1048576;
+    result.wasmHeapMB = mem.wasmHeap == null ? null : mem.wasmHeap / 1048576;
+
+    const entries = win.performance.getEntriesByType('resource');
+    result.tileRequests = entries.filter((e) => e.name.includes('arcgisonline')).length;
+    const ownBytes = entries.filter((e) => e.name.startsWith(location.origin))
+      .reduce((sum, e) => sum + (e.transferSize || e.encodedBodySize || 0), 0);
+    const nav = win.performance.getEntriesByType('navigation')[0];
+    result.appDownloadMB = (ownBytes + (nav ? nav.transferSize || nav.encodedBodySize || 0 : 0)) / 1048576;
+
+    stage.replaceChildren();
+    await sleep(1500);
+    return result;
+  }
+
+  const ROWS = [
+    ['First frame (s)', (r) => r.firstFrameMs / 1000, 1, 'low'],
+    ['Start view fully loaded (s)', (r) => r.initialLoadedMs == null ? null : r.initialLoadedMs / 1000, 1, 'low'],
+    ...VIEWS.map((v, i) => [`${v.name}: loaded (s)`, (r) => r.views[i] == null ? null : r.views[i] / 1000, 1, 'low']),
+    ['Moving camera: frames per second', (r) => r.fps, 1, 'high'],
+    ['Moving camera: median frame (ms)', (r) => r.frameMedian, 1, 'low'],
+    ['Moving camera: 95th percentile frame (ms)', (r) => r.frameP95, 1, 'low'],
+    ['Moving camera: longest frame (ms)', (r) => r.frameMax, 0, 'low'],
+    ['Moving camera: frames over 50 ms', (r) => r.longFrames, 0, 'low'],
+    ['Imagery tile requests', (r) => r.tileRequests, 0, 'low'],
+    ['Page download (MB)', (r) => r.appDownloadMB, 2, 'low'],
+    ['JavaScript heap (MB)', (r) => r.jsHeapMB, 1, 'low'],
+    ['WebAssembly heap (MB)', (r) => r.wasmHeapMB, 1, null],
+  ];
+
+  function mean(values) {
+    const v = values.filter((x) => x != null);
+    return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
+  }
+
+  function summarize(results) {
+    const byEngine = ENGINES.map((e) => results.filter((r) => r.engine === e.name));
+    return ROWS.map(([label, get, digits, better]) => {
+      const values = byEngine.map((runs) => (runs.length ? mean(runs.map(get)) : null));
+      return { label, values, digits, better };
+    });
+  }
+
+  function render(results) {
+    const rows = summarize(results);
+    const rounds = Math.max(...ENGINES.map((e) => results.filter((r) => r.engine === e.name).length));
+    const head = `<thead><tr><th>Mean of ${rounds} round${rounds === 1 ? '' : 's'}</th>` +
+      ENGINES.map((e) => `<th>${e.name}</th>`).join('') + '</tr></thead>';
+    const body = rows.map((row) => {
+      const present = row.values.filter((x) => x != null);
+      const best = row.better === 'low' ? Math.min(...present) : row.better === 'high' ? Math.max(...present) : null;
+      const cells = row.values.map((v) => {
+        if (v == null) return '<td>–</td>';
+        const cls = best != null && present.length > 1 && v === best ? ' class="better"' : '';
+        return `<td${cls}>${v.toFixed(row.digits)}</td>`;
+      }).join('');
+      return `<tr><td>${row.label}</td>${cells}</tr>`;
+    }).join('');
+    table.innerHTML = head + '<tbody>' + body + '</tbody>';
+    table.hidden = false;
+    return rows;
+  }
+
+  async function runAll() {
+    startBtn.disabled = true;
+    const rounds = Number(roundsEl.value);
+    const results = [];
+    for (let round = 0; round < rounds; round++) {
+      // Alternate the order, so neither engine always goes first.
+      const order = round % 2 ? [...ENGINES].reverse() : ENGINES;
+      for (const engine of order) {
+        setStatus(`Round ${round + 1} of ${rounds}: ${engine.name}`);
+        try {
+          results.push(await runEngine(engine));
+        } catch (e) {
+          results.push({ engine: engine.name, error: String(e), views: [] });
+        }
+        render(results);
+      }
+    }
+    setStatus('Done.');
+    startBtn.disabled = false;
+    window.benchResults = { runs: results, summary: summarize(results) };
+  }
+
+  startBtn.addEventListener('click', runAll);
+  const params = new URLSearchParams(location.search);
+  if (params.has('rounds')) roundsEl.value = params.get('rounds');
+  if (params.has('auto')) runAll();
+}
+</script>
+</body>
+</html>

@@ -29,8 +29,8 @@ target_link_options(cesium-native-globe
     "SHELL:-sMIN_WEBGL_VERSION=2"
     "SHELL:-sMAX_WEBGL_VERSION=2"
     "SHELL:-sENVIRONMENT=web"
-    "SHELL:-sEXPORTED_RUNTIME_METHODS=ccall"
-    "SHELL:-sEXPORTED_FUNCTIONS=_main,_globe_fly_to,_globe_set_imagery,_globe_zoom,_globe_set_max_sse"
+    "SHELL:-sEXPORTED_RUNTIME_METHODS=ccall,HEAP8"
+    "SHELL:-sEXPORTED_FUNCTIONS=_main,_globe_fly_to,_globe_set_imagery,_globe_zoom,_globe_set_max_sse,_globe_pending_work"
     "SHELL:--shell-file ${GLOBE_SHELL}"
     # Keep function names so errors in the browser console have a readable
     # stack.

@@ -94,6 +94,21 @@ jobs:
       - name: Bundle Natural Earth II tiles for the globe
         run: cp -r node_modules/cesium/Build/Cesium/Assets/Textures/NaturalEarthII dist/globe/NaturalEarthII
 
+      # CesiumJS for the comparison page (globe/cesiumjs.html); its workers and
+      # assets are already in dist/cesiumStatic.
+      - name: Add CesiumJS for the globe benchmark
+        run: mkdir -p dist/globe/cesium && cp node_modules/cesium/Build/Cesium/Cesium.js dist/globe/cesium/
+
+      # Compares the wasm globe with CesiumJS in headless Chrome (software WebGL).
+      - name: Benchmark Cesium Native vs CesiumJS
+        continue-on-error: true
+        timeout-minutes: 30
+        run: |
+          npm install --no-save --no-package-lock playwright-core@1.49.1
+          python3 -m http.server -d dist 8080 > /dev/null 2>&1 &
+          sleep 2
+          node cesium-native-globe/scripts/bench.mjs http://localhost:8080/globe/bench.html 2
+
       - uses: actions/configure-pages@v5
 
       - uses: actions/upload-pages-artifact@v3

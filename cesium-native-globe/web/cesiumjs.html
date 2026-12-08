@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CesiumJS Globe (comparison)</title>
+<link rel="stylesheet" href="../cesiumStatic/Widgets/widgets.css">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #03050a; }
+  #c { position: fixed; inset: 0; }
+  body.bench .cesium-widget-credits { display: none !important; }
+</style>
+</head>
+<body>
+<div id="c"></div>
+<!-- The CesiumJS twin of the Cesium Native globe (index.html), set up the same way:
+     ellipsoid globe without terrain, Esri World Imagery, 50° vertical field of view,
+     maximum screen-space error 2, full device resolution, no sky, sun, moon or
+     atmosphere. Used by bench.html. -->
+<script>window.CESIUM_BASE_URL = '../cesiumStatic/';</script>
+<script src="cesium/Cesium.js"></script>
+<script>
+{
+  const params = new URLSearchParams(location.search);
+  if (params.has('bench')) document.body.classList.add('bench');
+  const tq = params.get('tq');
+
+  const url = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}' +
+    (tq ? '?tq=' + encodeURIComponent(tq) : '');
+
+  const widget = new Cesium.CesiumWidget('c', {
+    baseLayer: new Cesium.ImageryLayer(new Cesium.UrlTemplateImageryProvider({
+      url, maximumLevel: 19,
+      credit: 'Esri, Maxar, Earthstar Geographics, and the GIS User Community',
+    })),
+    terrainProvider: new Cesium.EllipsoidTerrainProvider(),
+    skyBox: false,
+    skyAtmosphere: false,
+    scene3DOnly: true,
+    useBrowserRecommendedResolution: false,  // render at device resolution, like the wasm globe
+    requestRenderMode: false,                // draw every frame, like the wasm globe
+  });
+  const scene = widget.scene;
+  scene.globe.showGroundAtmosphere = false;
+  scene.globe.enableLighting = false;
+  scene.globe.maximumScreenSpaceError = 2;
+  if (scene.sun) scene.sun.show = false;
+  if (scene.moon) scene.moon.show = false;
+  scene.backgroundColor = Cesium.Color.fromCssColorString('#03050a');
+
+  // A 50° vertical field of view. CesiumJS's fov applies to the wider side.
+  const camera = scene.camera;
+  scene.preRender.addEventListener(() => {
+    const f = camera.frustum;
+    const aspect = scene.canvas.clientWidth / Math.max(1, scene.canvas.clientHeight);
+    const vfov = Cesium.Math.toRadians(50);
+    f.fov = aspect > 1 ? 2 * Math.atan(Math.tan(vfov / 2) * aspect) : vfov;
+  });
+
+  // Same camera model as the wasm globe: a target on the surface, a range from
+  // it, heading clockwise from north and tilt from straight down.
+  function setView(lon, lat, range, heading, tilt) {
+    const target = Cesium.Cartesian3.fromDegrees(lon, lat, 0);
+    // Straight down (tilt 0) is a pitch of -90°; keep just off it, where
+    // the camera's up vector is still defined.
+    const pitch = -Cesium.Math.toRadians(Math.min(89.999, 90 - tilt));
+    camera.lookAt(target, new Cesium.HeadingPitchRange(Cesium.Math.toRadians(heading), pitch, range));
+    camera.lookAtTransform(Cesium.Matrix4.IDENTITY);
+  }
+  setView(10, 50, 2e7, 0, 0);
+
+  let resolveReady;
+  const ready = new Promise((r) => (resolveReady = r));
+  const onFirstFrame = scene.postRender.addEventListener(() => { onFirstFrame(); resolveReady(); });
+
+  window.bench = {
+    engine: 'CesiumJS ' + Cesium.VERSION,
+    ready,
+    setView,
+    pending: () => (scene.globe.tilesLoaded ? 0 : 1),
+    memory: () => ({ jsHeap: performance.memory ? performance.memory.usedJSHeapSize : null, wasmHeap: 0 }),
+  };
+}
+</script>
+</body>
+</html>
