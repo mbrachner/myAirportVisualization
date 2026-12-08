@@ -59,3 +59,16 @@ workflow (`pages.yml`) calls it and publishes the result at `/globe/` next to th
   served from the page's own `NaturalEarthII/` folder, so they work without access to other hosts.
   The Pages workflow copies them in; for a local build copy
   `node_modules/cesium/Build/Cesium/Assets/Textures/NaturalEarthII` into `dist/`
+
+## Benchmark against CesiumJS
+
+`globe/cesiumjs.html` draws the same globe with CesiumJS (ellipsoid, Esri World Imagery, 50°
+field of view, same level of detail), and `globe/bench.html` runs both pages with the same camera
+script, comparing load times, frame times while the camera moves, tile requests, download size
+and heap memory. Open it on the deployed site and press **Run benchmark** to measure on your own
+GPU. The Pages workflow also runs it in headless Chrome with software WebGL and prints the table
+as a notice on the run.
+
+Level of detail: Cesium Native's `EllipsoidTilesetLoader` gives each tile 8× the geometric error
+CesiumJS gives the same quadtree tile, so this globe uses a maximum screen-space error of 16 to
+match CesiumJS's 2.

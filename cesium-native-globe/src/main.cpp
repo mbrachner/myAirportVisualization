@@ -1154,7 +1154,10 @@ int main() {
   };
 
   TilesetOptions options;
-  options.maximumScreenSpaceError = 2.0;
+  // Cesium Native's ellipsoid tiles carry 8x the geometric error CesiumJS
+  // gives the same quadtree tile, so 16 here matches CesiumJS's default
+  // detail (2). With 2 it refines three levels deeper: ~64x the tiles.
+  options.maximumScreenSpaceError = 16.0;
   options.maximumSimultaneousTileLoads = 12;
   options.loadingDescendantLimit = 20;
   options.forbidHoles = false;

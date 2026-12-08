@@ -33,7 +33,7 @@
 <main>
   <h1>Cesium Native (WebAssembly) vs CesiumJS</h1>
   <p>Both pages draw the same globe: WGS84 ellipsoid without terrain, Esri World Imagery,
-    50° vertical field of view, maximum screen-space error 2, device resolution, 1280×720.
+    50° vertical field of view, the same level of detail (maximum screen-space error 2 in CesiumJS, 16 in Cesium Native, whose tiles report 8× the geometric error), device resolution, 1280×720.
     Each run drives the same camera script and requests tiles with its own cache-busting token,
     so no run reuses another's cached imagery.</p>
   <div class="controls">
@@ -161,7 +161,7 @@
     ['Moving camera: longest frame (ms)', (r) => r.frameMax, 0, 'low'],
     ['Moving camera: frames over 50 ms', (r) => r.longFrames, 0, 'low'],
     ['Imagery tile requests', (r) => r.tileRequests, 0, 'low'],
-    ['Page download (MB)', (r) => r.appDownloadMB, 2, 'low'],
+    ['Page download, uncached (MB)', (r) => r.appDownloadMB, 2, 'low', 'max'],
     ['JavaScript heap (MB)', (r) => r.jsHeapMB, 1, 'low'],
     ['WebAssembly heap (MB)', (r) => r.wasmHeapMB, 1, null],
   ];
@@ -173,8 +173,9 @@
 
   function summarize(results) {
     const byEngine = ENGINES.map((e) => results.filter((r) => r.engine === e.name));
-    return ROWS.map(([label, get, digits, better]) => {
-      const values = byEngine.map((runs) => (runs.length ? mean(runs.map(get)) : null));
+    return ROWS.map(([label, get, digits, better, agg]) => {
+      const combine = agg === 'max' ? (v) => (v.some((x) => x != null) ? Math.max(...v.filter((x) => x != null)) : null) : mean;
+      const values = byEngine.map((runs) => (runs.length ? combine(runs.map(get)) : null));
       return { label, values, digits, better };
     });
   }
