@@ -45,6 +45,7 @@ for (const [label, fly] of [["Globe", null], ["Oslo Airport", [11.10, 60.19, 900
   // A small JPEG of the view, in an annotation, for checking the rendering
   // from places that can't download workflow artifacts.
   await page.setViewportSize({ width: 360, height: 225 });
+  await page.addStyleTag({ content: ".panel, #credits { display: none !important; }" });
   await page.waitForTimeout(8000);
   const jpeg = await page.screenshot({ type: "jpeg", quality: 35, scale: "css" });
   await page.setViewportSize({ width: 1200, height: 750 });

@@ -32,15 +32,22 @@
   #status { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
     pointer-events: none; color: #8ea0b8; font-size: 14px; }
   #status.error { color: #ff8a80; }
-  @media (max-width: 640px) { #help { display: none; } #controls { width: auto; right: 12px; } }
+  #controls summary { cursor: pointer; list-style: none; }
+  #controls summary::-webkit-details-marker { display: none; }
+  #controls summary h1::after { content: " ▾"; color: #8ea0b8; font-weight: 400; }
+  #controls:not([open]) summary h1::after { content: " ▸"; }
+  @media (max-width: 640px) {
+    #help, #stats { display: none; }
+    #controls { right: 12px; width: auto; max-height: calc(100% - 60px); overflow: auto; }
+  }
 </style>
 </head>
 <body>
 <canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
 <div id="status">Loading WebAssembly…</div>
 
-<div id="controls" class="panel">
-  <h1>Cesium Native Globe</h1>
+<details id="controls" class="panel" open>
+  <summary><h1>Cesium Native Globe</h1></summary>
   <div class="sub">C++ Cesium Native compiled to WebAssembly, drawn with WebGL 2</div>
   <label>Imagery</label>
   <div class="row" id="layers">
@@ -63,7 +70,7 @@
     <button data-sse="2" aria-pressed="true">Normal</button>
     <button data-sse="1" aria-pressed="false">High</button>
   </div>
-</div>
+</details>
 
 <div id="help" class="panel">
   Drag to pan · scroll or pinch to zoom<br>
@@ -138,6 +145,11 @@
     setStatus: (text) => { if (text) setStatus(text); },
   };
   window.Module = Module;
+
+  // Start with the controls folded on phones, so the globe is visible.
+  if (window.matchMedia('(max-width: 640px)').matches) {
+    document.getElementById('controls').open = false;
+  }
 
   if (!document.createElement('canvas').getContext('webgl2')) {
     setStatus('This page needs WebGL 2.', true);
