@@ -41,6 +41,7 @@
 #include <emscripten/emscripten.h>
 #include <emscripten/html5.h>
 
+#include <glm/common.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
 #include <glm/mat4x4.hpp>
@@ -57,6 +58,8 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include <limits>
+#include <unordered_map>
 
 using namespace Cesium3DTilesSelection;
 using namespace CesiumAsync;
@@ -201,6 +204,83 @@ void copyIndices(const Model& model, int32_t accessorIndex,
   }
 }
 
+// Adds a skirt to a mesh: a strip hanging down from every boundary edge.
+// Neighbouring tiles of different detail don't meet exactly (a coarse tile's
+// straight edge runs below the curved surface that a finer tile follows), and
+// without skirts the gap shows the dark space behind the globe as a thin line.
+void addSkirts(CpuPrimitive& cpu) {
+  if (cpu.indices.size() < 3) {
+    return;
+  }
+  const size_t vertexCount = cpu.positions.size() / 3;
+  const bool hasUvs = cpu.overlayUvs.size() == vertexCount * 2;
+
+  // Boundary edges are used by exactly one triangle.
+  std::unordered_map<uint64_t, int> edgeUse;
+  auto key = [](uint32_t a, uint32_t b) {
+    return (uint64_t(std::min(a, b)) << 32) | std::max(a, b);
+  };
+  for (size_t t = 0; t + 2 < cpu.indices.size(); t += 3) {
+    for (int e = 0; e < 3; ++e) {
+      ++edgeUse[key(cpu.indices[t + e], cpu.indices[t + (e + 1) % 3])];
+    }
+  }
+
+  // Skirt depth from the tile's size: deeper than the sag of a chord across
+  // the tile, with a minimum for small tiles.
+  const glm::dmat4& m = cpu.modelMatrix;
+  const glm::dmat4 inverse = glm::inverse(m);
+  auto world = [&](uint32_t i) {
+    return glm::dvec3(m * glm::dvec4(cpu.positions[i * 3], cpu.positions[i * 3 + 1],
+                                     cpu.positions[i * 3 + 2], 1.0));
+  };
+  glm::dvec3 lo(std::numeric_limits<double>::max());
+  glm::dvec3 hi(std::numeric_limits<double>::lowest());
+  for (uint32_t i = 0; i < vertexCount; ++i) {
+    const glm::dvec3 p = world(i);
+    lo = glm::min(lo, p);
+    hi = glm::max(hi, p);
+  }
+  const double size = glm::length(hi - lo);
+  const double radius = Ellipsoid::WGS84.getMaximumRadius();
+  const double depth = std::min(
+      radius * 0.25, std::max(size * 0.02, 2.0 * size * size / (8.0 * radius)));
+
+  std::unordered_map<uint32_t, uint32_t> skirtVertex;
+  auto lowered = [&](uint32_t i) {
+    auto it = skirtVertex.find(i);
+    if (it != skirtVertex.end()) {
+      return it->second;
+    }
+    const glm::dvec3 p = world(i);
+    const glm::dvec3 local =
+        glm::dvec3(inverse * glm::dvec4(p - glm::normalize(p) * depth, 1.0));
+    const uint32_t index = static_cast<uint32_t>(cpu.positions.size() / 3);
+    cpu.positions.insert(cpu.positions.end(),
+                         {float(local.x), float(local.y), float(local.z)});
+    if (hasUvs) {
+      cpu.overlayUvs.push_back(cpu.overlayUvs[i * 2]);
+      cpu.overlayUvs.push_back(cpu.overlayUvs[i * 2 + 1]);
+    }
+    skirtVertex.emplace(i, index);
+    return index;
+  };
+
+  const size_t triangleIndexCount = cpu.indices.size();
+  for (size_t t = 0; t + 2 < triangleIndexCount; t += 3) {
+    for (int e = 0; e < 3; ++e) {
+      const uint32_t a = cpu.indices[t + e];
+      const uint32_t b = cpu.indices[t + (e + 1) % 3];
+      if (edgeUse[key(a, b)] != 1) {
+        continue;
+      }
+      const uint32_t a2 = lowered(a);
+      const uint32_t b2 = lowered(b);
+      cpu.indices.insert(cpu.indices.end(), {a, b, b2, a, b2, a2});
+    }
+  }
+}
+
 class GlobeRenderResources : public IPrepareRendererResources {
 public:
   Future<TileLoadResultAndRenderResources>
@@ -257,6 +337,7 @@ public:
           }
 
           copyIndices(gltf, primitive.indices, cpu.indices);
+          addSkirts(cpu);
           pCpu->primitives.emplace_back(std::move(cpu));
         });
 
@@ -490,7 +571,9 @@ void main() {
 
 // The overlay coordinate's v axis points north, while image row 0 is the
 // northern edge, so v is flipped when sampling. Fragments outside this raster
-// tile's [0,1] range belong to a neighbouring raster tile and are discarded.
+// tile's [0,1] range belong to a neighbouring raster tile and are discarded,
+// with a small tolerance so that rounding at a tile's own edge doesn't punch
+// a line of holes into it.
 const char* kFragmentShader = R"(#version 300 es
 precision highp float;
 in vec2 vUv;
@@ -501,8 +584,10 @@ out vec4 fragColor;
 void main() {
   vec3 color;
   if (uHasImage) {
-    if (vUv.x < 0.0 || vUv.x > 1.0 || vUv.y < 0.0 || vUv.y > 1.0) discard;
-    color = texture(uImage, vec2(vUv.x, 1.0 - vUv.y)).rgb;
+    const float e = 1e-3;
+    if (vUv.x < -e || vUv.x > 1.0 + e || vUv.y < -e || vUv.y > 1.0 + e) discard;
+    vec2 uv = clamp(vUv, 0.0, 1.0);
+    color = texture(uImage, vec2(uv.x, 1.0 - uv.y)).rgb;
   } else {
     // Placeholder while imagery loads: shade by facing ratio.
     vec3 n = normalize(cross(dFdx(vEye), dFdy(vEye)));

@@ -56,7 +56,8 @@ for (const [label, view] of [["Globe", null], ["Oslo Airport", [11.10, 60.19, 90
   await page.waitForTimeout(20000);
   report.push(statsLine(label, await last()));
   if (screenshot) await page.screenshot({ path: screenshot.replace(".png", `-${label.replace(/\W+/g, "-")}.png`) });
-  if (label === "Globe") await smallShot(label, 8000);
+  // (No screenshot here: GitHub keeps only 10 notices per step, and the
+  // views below show more of the tile edges.)
 }
 
 // Turning: drag the globe around while tiles load, and capture the view
