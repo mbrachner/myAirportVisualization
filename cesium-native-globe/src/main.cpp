@@ -675,19 +675,22 @@ void setImagery(App& app, int layer) {
     app.pOverlay = new TileMapServiceRasterOverlay("natural-earth", url, {},
                                                    options);
   } else {
+    // Cesium Native numbers quadtree rows from the south, so {y} is the TMS
+    // row. Esri, like most web map tile services, counts rows from the north:
+    // that is {reverseY}.
     UrlTemplateRasterOverlayOptions options;
     options.maximumLevel = 19;
     std::string url;
     if (layer == 2) {
       url = "https://server.arcgisonline.com/ArcGIS/rest/services/"
-            "World_Street_Map/MapServer/tile/{z}/{y}/{x}";
+            "World_Street_Map/MapServer/tile/{z}/{reverseY}/{x}";
       options.credit = "Esri, HERE, Garmin, USGS, Intermap, INCREMENT P, "
                        "NRCan, Esri Japan, METI, Esri China (Hong Kong), Esri "
                        "Korea, Esri (Thailand), NGCC, (c) OpenStreetMap "
                        "contributors, and the GIS User Community";
     } else {
       url = "https://server.arcgisonline.com/ArcGIS/rest/services/"
-            "World_Imagery/MapServer/tile/{z}/{y}/{x}";
+            "World_Imagery/MapServer/tile/{z}/{reverseY}/{x}";
       options.credit = "Esri, Maxar, Earthstar Geographics, and the GIS User "
                        "Community";
     }
